@@ -1,0 +1,12 @@
+services:
+  dashboard:
+    image: publicsectorregistry.azurecr.io/sdds/ssd_fe-service:108014.dev
+    ports:
+      - "8501:8501"
+    networks:
+      - shared-net
+
+networks:
+  shared-net:
+    external: true
+

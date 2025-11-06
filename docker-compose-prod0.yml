@@ -1,0 +1,200 @@
+services:
+  init-kafka:
+    image: confluentinc/cp-kafka:7.0.1
+    depends_on:
+      broker:
+        condition: service_healthy
+    networks:
+      - prod1-network
+    entrypoint:
+      - bash
+      - -c
+      - |
+        kafka-topics --bootstrap-server broker:9092 \
+          --create --if-not-exists \
+          --topic linksmt.sdds.synthetic --partitions 1 --replication-factor 1 && \
+        kafka-topics --bootstrap-server broker:9092 \
+          --create --if-not-exists \
+          --topic linksmt.sdds.synthetic_signal --partitions 1 --replication-factor 1
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:5.3.0
+    hostname: zookeeper
+    ports:
+      - "2181:2181"
+    networks:
+      - prod1-network
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  broker:
+    image: confluentinc/cp-kafka:7.0.1
+    healthcheck:
+      test:
+        ["CMD", "kafka-topics", "--bootstrap-server", "broker:9092", "--list"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+    ports:
+      # To learn about configuring Kafka for access across networks see
+      # https://www.confluent.io/blog/kafka-client-cannot-connect-to-broker-on-aws-on-docker-etc/
+      - "9092:9092"
+    depends_on:
+      - zookeeper
+    networks:
+      - prod1-network
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: "zookeeper:2181"
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker:9092,PLAINTEXT_INTERNAL://broker:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+
+  # MongoDB Replica Set
+  mongo1:
+    image: "mongo:4.0-xenial"
+    container_name: producer0_mongodb
+    hostname: producer0_mongodb
+    command: --replSet rs0 --bind_ip_all --smallfiles --oplogSize 128
+    healthcheck:
+      test: ["CMD-SHELL", "bash /healthcheck.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    volumes:
+      - rs1-vol1:/data/db
+      - ./healthcheck.sh:/healthcheck.sh
+    networks:
+      - prod1-network
+    ports:
+      - "27017:27017"
+    restart: always
+
+  adengine0:
+    image: publicsectorregistry.azurecr.io/sdds/sdds_ad-engine:108015
+    depends_on:
+      broker:
+        condition: service_healthy
+      mongo1:
+        condition: service_healthy
+    environment:
+      PORT: 8090
+      INPUT_FOLDER: /mnt/input
+      OUTPUT_FOLDER: /mnt/output
+      WEIGHT_FILENAME_INPUT: model_weights_aggregator.csv
+      WEIGHT_FILENAME_OUTPUT: model_weights_produced.csv
+      CLIENT_ID: 0
+      KAFKA_HOST: "broker:9092"
+      KAFKA_TOPIC_SYNTHETIC: "linksmt.sdds.synthetic"
+      MONGO_HOST: "mongodb://mongo1:27017/"
+      MONGO_DBNAME: "sdds"
+    volumes:
+      - producerinput-vol1:/mnt/input
+      - producerout-vol1:/mnt/output
+
+    networks:
+      - prod1-network
+      - shared-net
+
+  docspaceclient:
+    image: publicsectorregistry.azurecr.io/sdds/sdds_docspacesheet-client:106429
+    depends_on:
+      - adengine0
+    environment:
+      INPUT_FOLDER: /mnt/input
+      OUTPUT_FOLDER: /mnt/output
+      WEIGHT_FILENAME_OUTPUT_PREFIX: model_weights_
+      WEIGHT_FILENAME_OUTPUT: model_weights_aggregator.csv
+      WEIGHT_FILENAME_INPUT: model_weights_produced.csv
+      SERVER: "https://www.spreadsheetspace.net:443"
+      POLLING_VIEW_ID: f156dd0e-ea3f-43c7-b0d1-2d63553a5f3d
+      SERVICE_NAME: DocSpaceC0
+      VIEW_AGGREGATOR_ID: 3b0e64ba-19c6-4a49-89b6-6bf0000b2111
+      SUBSCRIBED_VIEW_PATH: /mnt/producer_subscription.txt
+    secrets:
+      - prod_token
+      - private_key
+    volumes:
+      - producerinput-vol1:/mnt/output
+      - producerout-vol1:/mnt/input
+      - ${PWD}/_subscriptions/producer_subscription.txt:/mnt/producer_subscription.txt
+    networks:
+      - prod1-network
+
+  generator0:
+    image: publicsectorregistry.azurecr.io/sdds/sdds_generator:106981
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      PORT: 8000
+      CLIENT_ID: "0"
+      NOISE_LEVEL: "0.01"
+      SOURCE_DF: "/mnt/client_0.csv"
+      KAFKA_HOST: "broker:9092"
+      KAFKA_TOPIC_SIGNAL: "linksmt.sdds.synthetic_signal"
+      KAFKA_TOPIC_SYNTHETIC: "linksmt.sdds.synthetic"
+    volumes:
+      - generator-vol0:/mnt
+    networks:
+      - prod1-network
+      - shared-net
+
+  transformer0:
+    image: publicsectorregistry.azurecr.io/sdds/sdds_transformer:85898
+    depends_on:
+      broker:
+        condition: service_healthy
+      mongo1:
+        condition: service_healthy
+    environment:
+      CLIENT_ID: 0
+      KAFKA_HOST: "broker:9092"
+      KAFKA_TOPIC_SYNTHETIC: "linksmt.sdds.synthetic"
+      MONGO_HOST: "mongodb://mongo1:27017/"
+      MONGO_DBNAME: "sdds"
+    networks:
+      - prod1-network
+
+  connector0:
+    image: publicsectorregistry.azurecr.io/sdds/sdds_signal-streaming-connector:20250930-142844.106930.dev
+    depends_on:
+      broker:
+        condition: service_healthy
+      mongo1:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8080
+      SPRING_APPLICATION_NAME: synthetic-connector
+      SPRING_DATA_MONGODB_URI: mongodb://mongo1:27017/sdds
+      SPRING_KAFKA_CONSUMER_BOOTSTRAP_SERVERS: broker:9092
+      SPRING_KAFKA_CONSUMER_GROUP_ID: signal-consumer-group
+      SPRING_KAFKA_CONSUMER_AUTO_OFFSET_RESET: earliest
+      SPRING_KAFKA_CONSUMER_KEY_DESERIALIZER: org.apache.kafka.common.serialization.StringDeserializer
+      SPRING_KAFKA_CONSUMER_VALUE_DESERIALIZER: org.apache.kafka.common.serialization.StringDeserializer
+      SPRING_KAFKA_CONSUMER_VALUE_DESERIALIZE: org.apache.kafka.common.serialization.StringDeserialize
+      SPRING_KAFKA_CONSUMER_PROPERTIES_ALLOW_AUTO_CREATE_TOPICS: "false"
+    networks:
+      - prod1-network
+      - shared-net
+
+secrets:
+  prod_token:
+    file: ./_tokens/token_prod1
+  private_key:
+    file: ./_privatekeys/privatekey_prod1.txt
+volumes:
+  generator-vol0:
+  producerinput-vol1:
+  producerout-vol1:
+  rs1-vol1:
+
+networks:
+  prod1-network:
+    driver: bridge
+  shared-net:
+    external: true

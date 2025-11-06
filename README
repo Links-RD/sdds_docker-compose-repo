@@ -1,0 +1,85 @@
+In questo README sono indicati i passi necessari a replicare il caso d'uso "Anomaly Detection su Telemetria satellitare" implementato per il progetto SDDS. 
+I Docker Compose inclusi nel progetto prevedono l'esistenza di 1 nodo aggregatore e 3 nodi produttori, che si traduce con l'esistenza di 4 utenze registrate in https://www.spreadsheetspace.net/ e 4 viste create sulla medesima piattaforma. 
+Sulla piattaforma SpreadSheetSpace webapp, dopo aver creato le 4 utenze utili ai ruoli aggregatore e produttore, sarà necessario per ognuno di essi creare una vista e memorizzarne il View-id generato tramite l'apposita funzionalità *Ottieni Metadati*. Ad esempio, View-id=f156dd0e-ea3f-43c7-b0d1-2d63553a5f3d. 
+Le viste produttore create dovranno essere condivise con l'unica utenza aggregatore mentre la vista aggregatore dovrà essere condivisa con tutte e 3 le utenze produttori.
+Gli identificativi delle viste devono essere sostituiti a quelli presenti nella cartella _subscriptions e a quelli indicati nei docker compose (vedi variabili d'ambiente POLLING_VIEW_ID e VIEW_AGGREGATOR_ID nei servizi docspaceclient di tutti i nodi). 
+
+Tramite la funzionalità *Preferenze - Sync* di SpreadSheetSpace webapp sarà possibile recuperare i token degli utenti per inserirli nella cartella _tokens. 
+
+Per poter recuperare ciascuna delle 4 chiavi private associate alle utenze sarà necessario avvalersi della funzionalità *Opzioni - Crittografia - Esporta Chiave Privata* dell'estensione di SpreadSheetSpace in Excel, da memorizzare nella cartella _privatekeys.
+
+### Connessione alla Virtual Machine ###
+ssh -i [pem_file] [username]@[host]
+
+### Login al registry Docker ###
+docker login publicsectorregistry.azurecr.io
+username: 
+password:
+
+### Creazione volumi docker ###
+docker volume create [volume_name]
+
+## Volumi Aggregatore ##
+docker volume create aggregatorinput-vol
+docker volume create aggregatorout-vol
+docker volume create trainingset-vol
+
+## Volumi Produttori ##
+docker volume create generator-vol0
+docker volume create producerinput-vol1
+docker volume create producerout-vol1
+docker volume create rs1-vol1
+
+docker volume create generator-vol1  
+docker volume create producerinput-vol2
+docker volume create producerout-vol2
+docker volume create rs1-vol2
+
+docker volume create generator-vol2  
+docker volume create producerinput-vol3
+docker volume create producerout-vol3
+docker volume create rs1-vol3
+
+### Visualizzazione della lista di volumi ###
+docker volume ls
+
+### Copia di trainingset e dataset dalla VM ai volumi aggregatore/produttore ###
+docker run -it -v [volume_name]:/mnt alpine
+hostname
+*CTRL+pq*
+docker cp [file_path] [id_container_alpine]:/mnt 
+
+## trainingset .csv aggregatore ##
+docker run -it -v trainingset-vol:/mnt alpine
+docker cp ./_dataset_aggregator/client_0.csv [id_trainingset-vol]:/mnt 
+
+## dataset .csv produttori ##
+docker run -it -v generator-vol0:/mnt alpine
+docker cp ./_dataset_producers/client_0.csv [id_generator-vol0]:/mnt 
+
+docker run -it -v generator-vol1:/mnt alpine
+docker cp ./_dataset_producers/client_1.csv [id_generator-vol1]:/mnt 
+
+docker run -it -v generator-vol2:/mnt alpine
+docker cp ./_dataset_producers/client_2.csv [id_generator-vol2]:/mnt 
+
+### Avvio dei processi ###
+./launch_aggregator.sh
+./launch_producers.sh
+./launch_dashboard.sh
+
+### Lista dei processi attivi ###
+docker ps
+
+### Lettura dei logs del container ###
+docker logs [process_id]
+
+### Visualizzazione della Dashboard dalla VM alla macchina locale ###
+ssh -L 8501:localhost:8501 -i [pem_file] [username]@[host]
+
+### Al termine dell'esperimento è possibile eseguire lo Stop dei processi ###
+./stop_aggregator.sh
+./stop_producers.sh
+./stop_dashboard.sh
+
+

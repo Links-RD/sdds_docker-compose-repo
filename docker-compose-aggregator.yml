@@ -1,0 +1,53 @@
+services:
+  
+  docspaceclient:
+    image: publicsectorregistry.azurecr.io/sdds/sdds_docspacesheet-client:106429
+    environment:
+      INPUT_FOLDER: /mnt/input
+      OUTPUT_FOLDER: /mnt/output
+      WEIGHT_FILENAME_OUTPUT_PREFIX: model_weights_
+      WEIGHT_FILENAME_OUTPUT: model_weights_aggregator.csv
+      WEIGHT_FILENAME_INPUT: model_weights_produced.csv
+      SERVER: https://www.spreadsheetspace.net:443
+      POLLING_VIEW_ID: 3b0e64ba-19c6-4a49-89b6-6bf0000b2111
+      SERVICE_NAME: DocSpaceAGGREGATOR
+      SUBSCRIBED_VIEW_PATH: /mnt/aggregator_subscriptions.txt
+    secrets:
+      - prod_token
+      - private_key
+    volumes: 
+      - aggregatorinput-vol:/mnt/output
+      - aggregatorout-vol:/mnt/input
+      - ${PWD}/_subscriptions/aggregator_subscriptions.txt:/mnt/aggregator_subscriptions.txt
+    networks:
+      - aggregator-network
+
+  aggregator:
+    image: publicsectorregistry.azurecr.io/sdds/sdds_fl-aggregator:107914
+    depends_on:
+      - docspaceclient
+    environment:
+      INPUT_FOLDER: /mnt/input
+      OUTPUT_FOLDER: /mnt/output
+      WEIGHT_FILENAME_INPUT: model_weights_aggregator.csv
+      WEIGHT_FILENAME_OUTPUT: model_weights_produced.csv
+      CLIENT_ID: 0
+    volumes: 
+      - aggregatorinput-vol:/mnt/input
+      - aggregatorout-vol:/mnt/output
+      - trainingset-vol:/mnt/signal_input
+    networks:
+      - aggregator-network
+
+secrets:
+  prod_token:
+    file: ./_tokens/token_aggregator
+  private_key:
+    file: ./_privatekeys/privatekey_aggregator.txt
+volumes:
+  aggregatorinput-vol:
+  aggregatorout-vol:
+  trainingset-vol:
+
+networks:
+  aggregator-network:
